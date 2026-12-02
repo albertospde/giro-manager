@@ -590,6 +590,8 @@ export default function ModuloImportEditore({ token, onImportDone, manuale = fal
   // destinazione: giro numerato (GIRO N AAAA A/B/C…) oppure cedola extra (giro_label "EXTRA", nome libero)
   const [modo, setModo] = useState("giro"); // giro | extra
   const [nomeExtra, setNomeExtra] = useState("");
+  // solo cedole extra: titoli nella sequenza del file invece che per ranking editore
+  const [ordineFile, setOrdineFile] = useState(false);
   const [extraEsistenti, setExtraEsistenti] = useState([]);
   useEffect(() => {
     if (modo !== "extra" || extraEsistenti.length) return;
@@ -603,6 +605,15 @@ export default function ModuloImportEditore({ token, onImportDone, manuale = fal
     if (!n) return "";
     return /\b20\d{2}\b/.test(n) || !/^\d{4}$/.test(giroAnno) ? n : `${n} ${giroAnno}`;
   }, [nomeExtra, giroAnno]);
+  // cedola extra già esistente: la casella riprende la scelta salvata
+  useEffect(() => {
+    if (modo !== "extra" || !nCedolaExtra) return;
+    let annullato = false;
+    fetchJson(`${SUPABASE_URL}/rest/v1/cedole_ordine_file?select=n_cedola&n_cedola=eq.${encodeURIComponent(nCedolaExtra)}`, token)
+      .then(r => { if (!annullato && Array.isArray(r) && r.length) setOrdineFile(true); })
+      .catch(() => {});
+    return () => { annullato = true; };
+  }, [modo, nCedolaExtra, token]);
   const [showMapping, setShowMapping] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   // un file lasciato fuori dal riquadro non deve far aprire il file nel browser
@@ -699,11 +710,13 @@ export default function ModuloImportEditore({ token, onImportDone, manuale = fal
       const n_cedola = !giroOk ? null : extra ? nCedolaExtra : a?.cedola ? `GIRO ${giroNum} ${giroAnno} ${a.cedola}` : null;
       out.push({ ...r, editore_nome: ed, anag: a, errs, dup, n_cedola });
     }));
-    // ordine esatto del file; posizione progressiva per giro+editore
+    // ordine esatto del file; posizione progressiva per giro+editore oppure, nelle cedole extra
+    // con "Segui la sequenza del file", progressiva su tutta la cedola (= riga del file)
     out.sort((x, y) => x._riga - y._riga);
-    out.forEach(r => { if (r.dup) return; const k = `${r.n_cedola}|${r.editore_nome}`; cont[k] = (cont[k] || 0) + 1; r.posizione = cont[k]; });
+    const sequenzaFile = extra && ordineFile;
+    out.forEach(r => { if (r.dup) return; const k = sequenzaFile ? `${r.n_cedola}` : `${r.n_cedola}|${r.editore_nome}`; cont[k] = (cont[k] || 0) + 1; r.posizione = cont[k]; });
     return out;
-  }, [gruppi, scelte, editoreDefault, giroNum, giroAnno, modo, nCedolaExtra, anagByNome, storicoEan, prefixIdx]);
+  }, [gruppi, scelte, editoreDefault, giroNum, giroAnno, modo, nCedolaExtra, anagByNome, storicoEan, prefixIdx, ordineFile]);
 
   const importabili = finali.filter(r => !r.errs.length && !r.dup);
   const conErrori = finali.filter(r => r.errs.length);
@@ -889,6 +902,14 @@ export default function ModuloImportEditore({ token, onImportDone, manuale = fal
         .map(gr => ({ alias: normEd(gr.raw), editore_nome: editoreDiGruppo(gr) }));
       if (nuoviAlias.length) {
         await fetchJson(`${SUPABASE_URL}/rest/v1/alias_editori?on_conflict=alias`, token, { method: "POST", headers: { "Content-Type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(nuoviAlias) }).catch(() => {});
+      }
+      // cedola extra: si ricorda se segue la sequenza del file (letto da Giri e cedola e da rpn-cedola-sync)
+      if (extra && nCedolaExtra) {
+        if (ordineFile) {
+          await fetchJson(`${SUPABASE_URL}/rest/v1/cedole_ordine_file?on_conflict=n_cedola`, token, { method: "POST", headers: { "Content-Type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify([{ n_cedola: nCedolaExtra, impostato_il: new Date().toISOString() }]) });
+        } else {
+          await fetchJson(`${SUPABASE_URL}/rest/v1/cedole_ordine_file?n_cedola=eq.${encodeURIComponent(nCedolaExtra)}`, token, { method: "DELETE", headers: { Prefer: "return=minimal" } }).catch(() => {});
+        }
       }
       setDone({ tot: payload.length, nuovi: payload.length - aggiornati, aggiornati, alias: nuoviAlias.length, cedole: [...new Set(payload.map(p => p.n_cedola))] });
       setStep("result");
@@ -1119,6 +1140,13 @@ export default function ModuloImportEditore({ token, onImportDone, manuale = fal
           <label style={{ color: T.textMid, fontSize: "12px" }} title="Scrivi un nome nuovo per creare la cedola, oppure scegline una esistente per aggiungere/aggiornare titoli">Nome cedola&nbsp;
             <input style={{ ...css.input, width: 280, borderColor: nCedolaExtra ? T.borderHi : T.orange }} value={nomeExtra} onChange={e => setNomeExtra(e.target.value)} placeholder="es. CAMPAGNA NATALE GALLUCCI" list="extra-esistenti" />
             <datalist id="extra-esistenti">{extraEsistenti.map(n => <option key={n} value={n} />)}</datalist>
+          </label>
+        )}
+        {modo === "extra" && (
+          <label style={{ color: ordineFile ? T.accent : T.textMid, fontSize: "12px", fontWeight: ordineFile ? 700 : 400, display: "flex", alignItems: "center", gap: 5, cursor: "pointer" }}
+            title="I titoli restano esattamente nell'ordine delle righe del file, anche su RPN, invece di essere ordinati per ranking editore">
+            <input type="checkbox" checked={ordineFile} onChange={e => setOrdineFile(e.target.checked)} />
+            Segui la sequenza del file (non il ranking editori)
           </label>
         )}
         <label style={{ color: T.textMid, fontSize: "12px" }} title={modo === "extra" ? "Aggiunto al nome della cedola se non c'è già un anno" : ""}>Anno&nbsp;

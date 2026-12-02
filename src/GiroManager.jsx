@@ -152,6 +152,22 @@ const sbFetch = async (path, token) => {
   return r.json();
 };
 
+// Cedole extra con "Segui la sequenza del file" (tabella cedole_ordine_file): i loro titoli
+// hanno ordine_file = true e in cedola (e su RPN) seguono solo la posizione = riga del file.
+const marcaOrdineFile = async (rows, token) => {
+  try {
+    const r = await sbFetch("cedole_ordine_file?select=n_cedola", token);
+    const set = new Set((Array.isArray(r) ? r : []).map(x => x.n_cedola));
+    return set.size ? rows.map(t => (set.has(t.n_cedola) ? { ...t, ordine_file: true } : t)) : rows;
+  } catch { return rows; }
+};
+// Ordine dei titoli in cedola: ranking editore → editore → posizione; per le cedole con
+// "Segui la sequenza del file" solo posizione.
+const ordinaInCedola = (a, b) => (a.n_cedola ?? "").localeCompare(b.n_cedola ?? "")
+  || ((a.ordine_file || b.ordine_file)
+    ? ((a.posizione ?? 0) - (b.posizione ?? 0)) || (a.id ?? 0) - (b.id ?? 0)
+    : ((a.ranking_editore ?? 99) - (b.ranking_editore ?? 99)) || (a.editore_nome ?? "").localeCompare(b.editore_nome ?? "") || (a.posizione ?? 0) - (b.posizione ?? 0));
+
 // FIX 5: Funzione per salvare un titolo su Supabase (PATCH)
 const sbUpdateTitolo = async (id, updates, token) => {
   const r = await fetch(`${SUPABASE_URL}/rest/v1/titoli?id=eq.${id}`, {
@@ -1671,7 +1687,9 @@ function ModuloCedola({ titoli, giriList, onUpdateTitolo, onDeleteTitolo, spalma
     }
 
     // Sequenza per editore: i titoli dello stesso editore nella stessa cedola condividono la numerazione "posizione" (es. 1..15 Adelphi, 1..20 Harper).
-    const gruppoCedola = titoli.filter(t => t.giro_label === formTitolo.giro_label && t.n_cedola === formTitolo.n_cedola && t.editore_nome === formTitolo.editore_nome);
+    // nelle cedole con "Segui la sequenza del file" la posizione è unica per tutta la cedola
+    const ordineFileCed = titoli.some(t => t.n_cedola === formTitolo.n_cedola && t.ordine_file);
+    const gruppoCedola = titoli.filter(t => t.giro_label === formTitolo.giro_label && t.n_cedola === formTitolo.n_cedola && (ordineFileCed || t.editore_nome === formTitolo.editore_nome));
     const maxPos = gruppoCedola.reduce((m, t) => Math.max(m, t.posizione || 0), 0);
     const posRichiesta = formTitolo.posizione ? parseInt(formTitolo.posizione, 10) : null;
     // Se non indicata o fuori range, il titolo va in fondo alla cedola
@@ -1716,7 +1734,7 @@ function ModuloCedola({ titoli, giriList, onUpdateTitolo, onDeleteTitolo, spalma
       setInserisciDopo(null);
       setFormTitolo(emptyTitolo);
       if (onTitoliChange) onTitoliChange();
-      if (data?.[0]) onUpdateTitolo(data[0]);
+      if (data?.[0]) onUpdateTitolo(ordineFileCed ? { ...data[0], ordine_file: true } : data[0]);
     } else {
       const err = await r.text();
       showToastCedola(`Errore: ${err}`, "err");
@@ -1798,7 +1816,7 @@ function ModuloCedola({ titoli, giriList, onUpdateTitolo, onDeleteTitolo, spalma
     .filter(t => filterAccount.length === 0 || filterAccount.includes(t.account_editore))
     .filter(t => { if (!search) return true; const q = search.toLowerCase(); return t.titolo?.toLowerCase().includes(q) || t.autore?.toLowerCase().includes(q) || t.editore_nome?.toLowerCase().includes(q) || t.ean?.includes(q); })
     .filter(t => { if (filterFlag === "triangolo") return t.il_triangolo; if (filterFlag === "top100") return t.top_100; if (filterFlag === "gemelli") return t.ean_gemello_1; return true; })
-    .sort((a, b) => { if (sortKey === "n_cedola") return (a.n_cedola ?? "").localeCompare(b.n_cedola ?? "") || ((a.ranking_editore ?? 99) - (b.ranking_editore ?? 99)) || (a.editore_nome ?? "").localeCompare(b.editore_nome ?? "") || (a.posizione ?? 0) - (b.posizione ?? 0); if (sortKey === "editore") return ((a.ranking_editore ?? 99) - (b.ranking_editore ?? 99)) || (a.editore_nome ?? "").localeCompare(b.editore_nome ?? "") || (a.posizione ?? 0) - (b.posizione ?? 0); if (sortKey === "prezzo") return (b.prezzo ?? 0) - (a.prezzo ?? 0); return 0; }),
+    .sort((a, b) => { if (sortKey === "n_cedola") return ordinaInCedola(a, b); if (sortKey === "editore") return ((a.ranking_editore ?? 99) - (b.ranking_editore ?? 99)) || (a.editore_nome ?? "").localeCompare(b.editore_nome ?? "") || (a.posizione ?? 0) - (b.posizione ?? 0); if (sortKey === "prezzo") return (b.prezzo ?? 0) - (a.prezzo ?? 0); return 0; }),
   [titoli, giroLabelSel, extraSel, giroSel, search, filterFlag, filterEditori, filterAccount, sortKey]);
 
   const editingTitolo = titoli.find(t => t.id === editingId);
@@ -2519,7 +2537,7 @@ function ModuloFineGiro({ titoli, prenotato, canali, token, ruolo, spalmatura, u
       .filter(t => filterAccount.length === 0 || filterAccount.includes(t.account_editore))
       .filter(t => filterPromozione.length === 0 || filterPromozione.includes(normPromo(t.promozione)))
       .filter(t => { if (!search) return true; const q = search.toLowerCase(); return t.titolo?.toLowerCase().includes(q) || t.ean?.includes(q); })
-      .sort((a, b) => (a.n_cedola ?? "").localeCompare(b.n_cedola ?? "") || ((a.ranking_editore ?? 99) - (b.ranking_editore ?? 99)) || (a.editore_nome ?? "").localeCompare(b.editore_nome ?? "") || (a.posizione ?? 0) - (b.posizione ?? 0));
+      .sort(ordinaInCedola);
   }, [titoli, giroLabelSel, extraSel, cedolaSel, filterEditori, filterAccount, filterPromozione, search]);
 
   const macrogruppiVis = ruolo === "agente" ? MACROGRUPPI.filter(mg => mg.id === "RETE" || mg.id === "GROSSISTI") : MACROGRUPPI;
@@ -6042,7 +6060,7 @@ export default function App() {
     sbFetch("ranking_editori?select=editore_nome,ranking", session.token).then(reData => {
       const rankingMap = {};
       if (Array.isArray(reData)) reData.forEach(r => { rankingMap[normEditoreKey(r.editore_nome)] = Number(r.ranking); });
-      sbFetch("titoli?select=*&order=ranking_editore.asc,ranking_titolo.asc", session.token).then(data => setTitoli(Array.isArray(data) ? applyRankingLive(data, rankingMap) : data));
+      sbFetch("titoli?select=*&order=ranking_editore.asc,ranking_titolo.asc", session.token).then(async data => setTitoli(Array.isArray(data) ? await marcaOrdineFile(applyRankingLive(data, rankingMap), session.token) : data));
     });
     sbFetch("prenotato?select=*&limit=100000", session.token).then(setPrenotato);
     sbFetch("spalmatura_obiettivo?select=*", session.token).then(setSpalmatura);
@@ -6073,7 +6091,7 @@ export default function App() {
     sbFetch("ranking_editori?select=editore_nome,ranking", session.token).then(reData => {
       const rankingMap = {};
       if (Array.isArray(reData)) reData.forEach(r => { rankingMap[normEditoreKey(r.editore_nome)] = Number(r.ranking); });
-      sbFetch("titoli?select=*&order=ranking_editore.asc,ranking_titolo.asc", session.token).then(data => { if (Array.isArray(data)) setTitoli(applyRankingLive(data, rankingMap)); });
+      sbFetch("titoli?select=*&order=ranking_editore.asc,ranking_titolo.asc", session.token).then(async data => { if (Array.isArray(data)) setTitoli(await marcaOrdineFile(applyRankingLive(data, rankingMap), session.token)); });
     });
     fetchStatoChiusure(session.token);
   }, [session, applyRankingLive, fetchStatoChiusure]);
