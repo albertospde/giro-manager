@@ -126,6 +126,10 @@ const ACCOUNT_BY_COD = {
   "D95": "BRIZZI"
 };
 
+// Client Supabase per la sessione: chiave predefinita "sb-tdflwenlylhctxssatax-auth-token", la stessa del
+// PDE Hub e delle altre app su albertospde.github.io, così l'accesso è unico (vedi App).
+const sbAuth = createClient(SUPABASE_URL, SUPABASE_KEY);
+
 const sb = {
   auth: {
     signIn: async (email, password) => {
@@ -288,14 +292,15 @@ function LoginScreen({ onLogin }) {
 
   const handleLogin = async () => {
     setLoading(true); setError("");
-    const data = await sb.auth.signIn(email, password);
-    if (data.access_token) { localStorage.setItem("giro_token", data.access_token); onLogin(data.access_token, data.user); }
+    // la sessione resta salvata nella chiave condivisa col PDE Hub
+    const { data, error: err } = await sbAuth.auth.signInWithPassword({ email: email.trim(), password });
+    if (!err && data?.session) onLogin(data.session.access_token, data.user);
     else setError("Email o password errati.");
     setLoading(false);
   };
 
   return (
-    <div style={{ ...css.app, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100vh", gap: 28 }}>
+    <div id="gm-login" style={{ ...css.app, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100vh", gap: 28 }}>
       <div style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: 20, padding: "28px 36px 32px", width: 420, maxWidth: "92vw", boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 16, boxShadow: cv("0 4px 18px rgba(0,0,0,.35)", "0 4px 18px rgba(20,45,90,0.08)") }}>
         <div style={{ background: "#fff", borderRadius: 14, padding: "14px 12px", boxSizing: "border-box", width: "100%" }}>
           <img src={`${import.meta.env.BASE_URL}logo/giro-manager-logo-960.png`} style={{ width: "100%", display: "block" }} alt="Giro Manager" />
@@ -6067,21 +6072,33 @@ export default function App() {
     sbFetch("canali?select=*&order=nome.asc", session.token).then(setCanali);
     sbFetch(`user_profiles?id=eq.${session.user.id}&select=ruolo,account_editore`, session.token).then(data => { if (Array.isArray(data) && data[0]) { setRuolo(data[0].ruolo); if (data[0].account_editore) setUserAccount(data[0].account_editore); } });
     fetchStatoChiusure(session.token);
-  }, [session, fetchStatoChiusure]);
+    // dipende solo dall'utente: il rinnovo orario del token non deve ricaricare tutti i dati
+  }, [session?.user?.id, fetchStatoChiusure]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Sessione condivisa col PDE Hub (stessa chiave Supabase, stesso dominio): se l'utente è già
+  // collegato al Hub entra senza login; il client rinnova il token e segue uscite/cambi account
+  // fatti in altre schede.
   useEffect(() => {
-    const token = localStorage.getItem("giro_token");
-    if (token) {
-      sb.auth.getUser(token).then(user => {
-        if (user?.email) setSession({ token, user });
-        else localStorage.removeItem("giro_token");
-        setCheckingAuth(false);
-      });
-    } else { setCheckingAuth(false); }
+    let attivo = true;
+    localStorage.removeItem("giro_token"); // vecchio token di Giro Manager, non più usato
+    sbAuth.auth.getSession().then(({ data }) => {
+      if (!attivo) return;
+      const s = data?.session;
+      if (s?.user) setSession({ token: s.access_token, user: s.user });
+      setCheckingAuth(false);
+    });
+    const { data: sub } = sbAuth.auth.onAuthStateChange((evento, s) => {
+      if (evento === "SIGNED_OUT" || !s?.user) { if (evento === "SIGNED_OUT") setSession(null); return; }
+      setSession(prev => prev && prev.user?.id === s.user.id
+        ? (prev.token === s.access_token ? prev : { ...prev, token: s.access_token })
+        : { token: s.access_token, user: s.user });
+    });
+    return () => { attivo = false; sub.subscription.unsubscribe(); };
   }, []);
 
   const handleLogin = (token, user) => setSession({ token, user });
-  const handleLogout = async () => { await sb.auth.signOut(session.token); localStorage.removeItem("giro_token"); setSession(null); };
+  // Esce dalla sessione PDE di questo browser (vale anche per il Hub, che usa la stessa)
+  const handleLogout = async () => { await sbAuth.auth.signOut({ scope: "local" }); setSession(null); };
   const updateTitolo = useCallback(updated => setTitoli(prev => prev.map(t => t.id === updated.id ? { ...t, ...updated } : t)), []);
   const deleteTitolo = useCallback(id => setTitoli(prev => prev.filter(t => t.id !== id)), []);
   const refreshDati = useCallback(() => {
