@@ -42,6 +42,30 @@ async function chiama(route, token, body) {
   return j;
 }
 
+// Crea/aggiorna la cedola su RPN in sottofondo (rpn-cedola-sync v9, {sfondo: true}): la funzione risponde subito e
+// lavora fino a 400 s, così le cedole grandi (migliaia di titoli) non vanno più in 504. L'esito si legge da
+// rpn_cedole_sync.ultimo_esito ({in_corso} mentre lavora, poi l'esito o {errore}); alla fine si rilegge lo stato.
+// Se la risposta si perde per strada (rete, 504) si segue comunque lo stato.
+async function applicaAttendi(token, nCedola, extra, onAttesa) {
+  const t0 = Date.now();
+  let r;
+  try { r = await chiama("apply", token, { n_cedola: nCedola, ...extra, sfondo: true }); }
+  catch (e) { if (!/504|502|Failed to fetch|NetworkError|Load failed/i.test(e.message)) throw e; r = { in_corso: true }; }
+  if (!r.in_corso) return r; // risposta completa (funzione non in sottofondo)
+  const dalle = r.avviato && !r.gia_in_corso ? Date.parse(r.avviato) : t0 - 8 * 60_000;
+  for (let i = 0; i < 120; i++) { // fino a 10 minuti
+    await new Promise(ok => setTimeout(ok, 5000));
+    onAttesa?.(Math.round((Date.now() - t0) / 1000));
+    const q = await fetch(`${SUPABASE_URL}/rest/v1/rpn_cedole_sync?select=ultimo_esito&n_cedola=eq.${encodeURIComponent(nCedola)}`,
+      { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${token}` } }).catch(() => null);
+    const e = q && q.ok ? (await q.json().catch(() => []))[0]?.ultimo_esito : null;
+    if (!e || e.in_corso || (e.quando && Date.parse(e.quando) < dalle)) continue;
+    if (e.errore) throw new Error(e.errore);
+    return { esito: e, stato: await chiama("preview", token, { n_cedola: nCedola }) };
+  }
+  throw new Error("La pubblicazione su RPN sta durando più di 10 minuti: ricontrolla tra poco con \"Verifica\".");
+}
+
 function StatoBadge({ stato }) {
   if (!stato) return <span style={{ color: T.textDim, fontSize: "11px" }}>non su RPN</span>;
   const [l, c] = STATI[stato] || [stato, T.textMid];
@@ -79,6 +103,7 @@ export default function ModuloPubblicaRpn({ token, titoli, cedolaIniziale }) {
   const [preview, setPreview] = useState(null);
   const [date, setDate] = useState({ data_inizio: "", data_fine: "" });
   const [busy, setBusy] = useState("");
+  const [attesa, setAttesa] = useState(0); // secondi di attesa della pubblicazione in sottofondo
   const [errore, setErrore] = useState("");
   const [esito, setEsito] = useState(null);
   const [batch, setBatch] = useState(null);       // avanzamento "pubblica tutto il giro"
@@ -190,9 +215,9 @@ export default function ModuloPubblicaRpn({ token, titoli, cedolaIniziale }) {
     }
     if (nObj) cosa.push(`caricare gli obiettivi di ${nObj} titoli`);
     if (!window.confirm(`Su RPN sto per:\n• ${cosa.join("\n• ")}\n\nProcedo?`)) return;
-    setBusy("apply"); setErrore("");
+    setBusy("apply"); setErrore(""); setAttesa(0);
     try {
-      const r = await chiama("apply", token, { n_cedola: p.n_cedola, ...date });
+      const r = await applicaAttendi(token, p.n_cedola, date, setAttesa);
       setEsito(r.esito); setPreview({ ...r.stato, account: p.account });
       setEsitoObj(await caricaObiettivi(p.n_cedola));
       await caricaStato();
@@ -241,7 +266,7 @@ export default function ModuloPubblicaRpn({ token, titoli, cedolaIniziale }) {
     setBatch({ fatto: 0, tot: lista.length, out });
     for (const n of lista) {
       try {
-        const r = await chiama("apply", token, { n_cedola: n, data_inizio, data_fine });
+        const r = await applicaAttendi(token, n, { data_inizio, data_fine });
         out.push({ n, ok: true, esito: r.esito, mancanti: r.stato.mancanti.length, obj: await caricaObiettivi(n) });
       } catch (e) { out.push({ n, ok: false, errore: e.message }); }
       setBatch({ fatto: out.length, tot: lista.length, out: [...out] });
@@ -356,7 +381,7 @@ export default function ModuloPubblicaRpn({ token, titoli, cedolaIniziale }) {
 
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                 <button style={css.btn("accent", !!busy || chiusa)} disabled={!!busy || chiusa} onClick={pubblica}>
-                  {busy === "apply" ? "Aggiornamento RPN…" : p.cedola.esiste ? "Aggiorna su RPN" : "Crea su RPN"}
+                  {busy === "apply" ? `Aggiornamento RPN…${attesa ? ` ${attesa}s` : ""}` : p.cedola.esiste ? "Aggiorna su RPN" : "Crea su RPN"}
                 </button>
                 {p.cedola.esiste && ["CRE", "DAT"].includes(p.cedola.stato) && (
                   <button style={css.btn("green", !!busy)} disabled={!!busy} onClick={attiva}>{busy === "activate" ? "Attivazione…" : "Attiva su RPN"}</button>
