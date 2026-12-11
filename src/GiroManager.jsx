@@ -149,6 +149,15 @@ const sb = {
   },
 };
 
+// Anno di una cedola extra per i filtri Anno di Extragiri/Campagne: l'anno scritto nel nome
+// ("CAMPAGNA ADELPHI 2027" → 2027, se più d'uno l'ultimo), altrimenti l'anno di uscita del titolo; null se nessuno.
+const annoCedolaExtra = (t) => {
+  const m = String(t.n_cedola ?? "").match(/\b20\d{2}\b/g);
+  if (m) return Number(m[m.length - 1]);
+  const yr = t.uscita ? new Date(t.uscita).getFullYear() : NaN;
+  return isNaN(yr) ? null : yr;
+};
+
 const sbFetch = async (path, token) => {
   const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
     headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${token}`, "Accept": "application/json", "Range-Unit": "items", "Range": "0-499999" },
@@ -1762,12 +1771,12 @@ function ModuloCedola({ titoli, giriList, onUpdateTitolo, onDeleteTitolo, spalma
   // Anno dedicato alla colonna Extragiri (indipendente dall'anno dei Giri Vendita)
   const anniDispExtraCedola = useMemo(() => {
     const s = new Set([new Date().getFullYear()]);
-    titoli.forEach(t => { if (t.giro_label === "EXTRA" && t.uscita) { const yr = new Date(t.uscita).getFullYear(); if (yr >= 2020 && !isNaN(yr)) s.add(yr); } });
+    titoli.forEach(t => { if (t.giro_label === "EXTRA") { const yr = annoCedolaExtra(t); if (yr !== null && yr >= 2020) s.add(yr); } });
     return [...s].sort((a, b) => b - a);
   }, [titoli]);
   const [filterAnnoExtraCedola, setFilterAnnoExtraCedola] = useState([new Date().getFullYear()]);
 
-  // Cedole extra in ordine alfabetico, filtrate per anno (in base alla data di uscita del titolo).
+  // Cedole extra in ordine alfabetico, filtrate per anno (dal nome della cedola, altrimenti dalla data di uscita del titolo).
   // Le cedole senza data di uscita restano sempre visibili, per non perderle.
   const cedoleExtra = useMemo(() => {
     const anniSel = new Set(filterAnnoExtraCedola);
@@ -1775,8 +1784,8 @@ function ModuloCedola({ titoli, giriList, onUpdateTitolo, onDeleteTitolo, spalma
     titoli.forEach(t => {
       if (t.giro_label !== "EXTRA" || !t.n_cedola) return;
       if (anniSel.size === 0) { cods.add(t.n_cedola); return; }
-      const yr = t.uscita ? new Date(t.uscita).getFullYear() : null;
-      if (yr === null || isNaN(yr) || anniSel.has(yr)) cods.add(t.n_cedola);
+      const yr = annoCedolaExtra(t);
+      if (yr === null || anniSel.has(yr)) cods.add(t.n_cedola);
     });
     return [...cods].sort((a, b) => a.localeCompare(b, "it", { sensitivity: "base" }));
   }, [titoli, filterAnnoExtraCedola]);
@@ -2263,12 +2272,12 @@ function ModuloFineGiro({ titoli, prenotato, canali, token, ruolo, spalmatura, u
   // Anno dedicato alla colonna Extragiri (indipendente dall'anno dei Giri Vendita)
   const anniDispExtraFineGiro = useMemo(() => {
     const s = new Set([new Date().getFullYear()]);
-    titoli.forEach(t => { if (t.giro_label === "EXTRA" && t.uscita) { const yr = new Date(t.uscita).getFullYear(); if (yr >= 2020 && !isNaN(yr)) s.add(yr); } });
+    titoli.forEach(t => { if (t.giro_label === "EXTRA") { const yr = annoCedolaExtra(t); if (yr !== null && yr >= 2020) s.add(yr); } });
     return [...s].sort((a, b) => b - a);
   }, [titoli]);
   const [filterAnnoExtraFineGiro, setFilterAnnoExtraFineGiro] = useState([new Date().getFullYear()]);
 
-  // Cedole extra in ordine alfabetico, filtrate per anno (in base alla data di uscita del titolo).
+  // Cedole extra in ordine alfabetico, filtrate per anno (dal nome della cedola, altrimenti dalla data di uscita del titolo).
   // Le cedole senza data di uscita restano sempre visibili, per non perderle.
   const cedoleExtra = useMemo(() => {
     const anniSel = new Set(filterAnnoExtraFineGiro);
@@ -2276,8 +2285,8 @@ function ModuloFineGiro({ titoli, prenotato, canali, token, ruolo, spalmatura, u
     titoli.forEach(t => {
       if (t.giro_label !== "EXTRA" || !t.n_cedola) return;
       if (anniSel.size === 0) { cods.add(t.n_cedola); return; }
-      const yr = t.uscita ? new Date(t.uscita).getFullYear() : null;
-      if (yr === null || isNaN(yr) || anniSel.has(yr)) cods.add(t.n_cedola);
+      const yr = annoCedolaExtra(t);
+      if (yr === null || anniSel.has(yr)) cods.add(t.n_cedola);
     });
     return [...cods].sort((a, b) => a.localeCompare(b, "it", { sensitivity: "base" }));
   }, [titoli, filterAnnoExtraFineGiro]);
