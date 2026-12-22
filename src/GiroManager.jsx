@@ -3804,9 +3804,12 @@ if (!r.ok) throw new Error(await r.text());
     const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
     const wsR = XLSX.utils.aoa_to_sheet([rH, ...rR]);
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, `Lanci ${filterLancio.join("-")}`);
+    // Excel accetta al massimo 31 caratteri nel nome del foglio: con tanti lanci si scrive "480-420 (7 lanci)"
+    const nums = [...filterLancio].sort((a, b) => b - a);
+    const nomeLanci = nums.length === 0 ? "tutti" : nums.length <= 5 ? nums.join("-") : `${nums[0]}-${nums[nums.length - 1]} (${nums.length} lanci)`;
+    XLSX.utils.book_append_sheet(wb, ws, `Lanci ${nomeLanci}`);
     XLSX.utils.book_append_sheet(wb, wsR, "Riepilogo Editori");
-    XLSX.writeFile(wb, `Lancio_${filterLancio.join("-")}_${filterAnno}.xlsx`);
+    XLSX.writeFile(wb, `Lancio_${nomeLanci}_${filterAnno}.xlsx`);
   };
 
   if (loading) return <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: T.textMid }}>Caricamento lanci...</div>;
