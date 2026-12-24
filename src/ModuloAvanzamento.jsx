@@ -660,7 +660,9 @@ export default function ModuloAvanzamento({ titoli, prenotato, canali = [], toke
     const copieNonLanciate = nonLanciati.reduce((s, n) => s + n.prenotato_giri, 0);
     const valNonLanciato = nonLanciati.reduce((s, n) => s + (n.prezzo || 0) * n.prenotato_giri, 0);
     const oggi = new Date();
-    const meseCorrente = oggi.getMonth() + 1;
+    // Mesi da confrontare con l'anno prima: tutti e 12 se l'anno scelto è già chiuso (es. il 2026 visto a gennaio 2027),
+    // nessuno se deve ancora iniziare, altrimenti fino al mese di oggi
+    const meseCorrente = annoRif < oggi.getFullYear() ? 12 : annoRif > oggi.getFullYear() ? 0 : oggi.getMonth() + 1;
     const ytdCorrente = Object.values(annoCorrentePerMese).reduce((s, v) => s + v, 0);
     const totaleAnnoPrev = Object.values(annoPrecPerMese).reduce((s, v) => s + v, 0);
     const ytdPrev = Object.entries(annoPrecPerMese).filter(([m]) => Number(m) <= meseCorrente).reduce((s, [, v]) => s + v, 0);
@@ -1220,7 +1222,7 @@ export default function ModuloAvanzamento({ titoli, prenotato, canali = [], toke
                 </div>
                 <div>
                   <div style={{ fontSize: "9px", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 3 }}>Trend vs {annoPrev} (solo confronto)</div>
-                  <div style={{ color: kpi.trend >= 1 ? T.green : T.red, fontWeight: "700", fontSize: "14px" }}>{kpi.trend >= 1 ? "+" : ""}{Math.round((kpi.trend - 1) * 100)}%</div>
+                  <div style={{ color: kpi.trend >= 1 ? T.green : T.red, fontWeight: "700", fontSize: "14px" }}>{kpi.ytdPrev > 0 ? `${kpi.trend >= 1 ? "+" : ""}${Math.round((kpi.trend - 1) * 100)}%` : "—"}</div>
                 </div>
               </div>
             )}
